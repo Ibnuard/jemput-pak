@@ -46,7 +46,18 @@ function doGet(e) {
     return handleStatusQuery(e.parameter.order_id);
   }
 
+  if (action === "history") {
+    return handleHistoryQuery(e.parameter.wa);
+  }
+
   return jsonOut({ status: "JemputPak API is running" });
+}
+
+function normalizePhone(input) {
+  var digits = String(input || "").replace(/\D/g, "");
+  if (digits.indexOf("62") === 0) digits = "0" + digits.slice(2);
+  else if (digits.indexOf("8") === 0) digits = "0" + digits;
+  return digits;
 }
 
 function handleStatusQuery(orderId) {
@@ -64,32 +75,59 @@ function handleStatusQuery(orderId) {
       var row = sheet.getRange(i, 1, 1, 19).getValues()[0];
       return jsonOut({
         success: true,
-        booking: {
-          timestamp: row[0],
-          name: row[1],
-          wa: row[2],
-          schedule: row[3],
-          pickup: row[4],
-          pickupDetail: row[5],
-          dropoff: row[6],
-          dropoffDetail: row[7],
-          pickupCoord: row[8],
-          dropoffCoord: row[9],
-          deadheadKm: row[10],
-          tripKm: row[11],
-          totalKm: row[12],
-          total: row[13],
-          dp: row[14],
-          sisa: row[15],
-          status: row[16],
-          orderRef: row[17],
-          paidAt: row[18],
-        },
+        booking: rowToBooking(row),
       });
     }
   }
 
   return jsonOut({ success: false, error: "Pesanan tidak ditemukan" });
+}
+
+function handleHistoryQuery(wa) {
+  if (!wa) {
+    return jsonOut({ success: false, error: "wa wajib diisi" });
+  }
+
+  var normalized = normalizePhone(wa);
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+  var lastRow = sheet.getLastRow();
+  var results = [];
+
+  for (var i = 2; i <= lastRow; i++) {
+    var rowWa = normalizePhone(sheet.getRange(i, 3).getValue());
+    if (rowWa === normalized) {
+      var row = sheet.getRange(i, 1, 1, 19).getValues()[0];
+      results.push(rowToBooking(row));
+    }
+  }
+
+  results.reverse();
+
+  return jsonOut({ success: true, bookings: results });
+}
+
+function rowToBooking(row) {
+  return {
+    timestamp: row[0],
+    name: row[1],
+    wa: row[2],
+    schedule: row[3],
+    pickup: row[4],
+    pickupDetail: row[5],
+    dropoff: row[6],
+    dropoffDetail: row[7],
+    pickupCoord: row[8],
+    dropoffCoord: row[9],
+    deadheadKm: row[10],
+    tripKm: row[11],
+    totalKm: row[12],
+    total: row[13],
+    dp: row[14],
+    sisa: row[15],
+    status: row[16],
+    orderRef: row[17],
+    paidAt: row[18],
+  };
 }
 
 function handleBooking(data) {

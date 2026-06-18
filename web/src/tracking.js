@@ -1,4 +1,9 @@
 import "./style.css";
+import {
+  normalizePhone,
+  saveLastPhone,
+  getLastPhone,
+} from "./lib/phone.js";
 
 const APPS_SCRIPT_URL = import.meta.env.VITE_APPS_SCRIPT_URL;
 const WA_NUMBER = import.meta.env.VITE_WA_BAPAK || "6281234567890";
@@ -20,14 +25,16 @@ const STEPS = [
   { label: "Selesai", icon: `<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4 12 14.01l-3-3"/>` },
 ];
 
-function getOrderId() {
+const rupiah = (n) =>
+  new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
+
+function getParams() {
   const params = new URLSearchParams(window.location.search);
-  return params.get("order") || "";
+  return { order: params.get("order") || "", wa: params.get("wa") || "" };
 }
 
-function renderPage(orderId) {
-  const app = document.querySelector("#app");
-  app.innerHTML = `
+function shell(content) {
+  return `
     <div class="min-h-screen bg-stone-50 text-stone-900 antialiased">
       <nav class="sticky top-0 z-30 border-b border-stone-200/80 bg-stone-50/85 backdrop-blur">
         <div class="mx-auto flex max-w-lg items-center justify-between px-4 py-3">
@@ -43,110 +50,175 @@ function renderPage(orderId) {
           <a href="/" class="text-sm text-stone-600 hover:text-stone-900">Pesan baru</a>
         </div>
       </nav>
-
       <main class="mx-auto max-w-lg px-4 py-8">
-        <div id="tracking-content">
-          ${
-            orderId
-              ? `<div class="text-center"><p class="text-sm text-stone-500">Memuat status pesanan...</p></div>`
-              : renderInputForm()
-          }
-        </div>
+        <div id="content">${content}</div>
       </main>
     </div>
   `;
-
-  if (orderId) {
-    fetchStatus(orderId);
-  } else {
-    setupInputForm();
-  }
 }
 
-function renderInputForm() {
+function lookupForm(prefillPhone) {
   return `
     <div class="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
-      <h1 class="text-lg font-semibold text-stone-900">Cek status pesanan</h1>
-      <p class="mt-1 text-sm text-stone-500">Masukkan nomor pesanan yang kamu dapat setelah pembayaran.</p>
-      <div class="mt-4 flex gap-2">
-        <input id="order-input" type="text" placeholder="JP-1234567890"
-          class="flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder-stone-400 focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/15" />
-        <button id="order-btn" class="shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-stone-800">
-          Cek
-        </button>
+      <h1 class="text-lg font-semibold text-stone-900">Cek pesanan kamu</h1>
+      <p class="mt-1 text-sm text-stone-500">Masukkan nomor WhatsApp untuk lihat semua pesanan.</p>
+
+      <div class="mt-4">
+        <label class="mb-1 block text-xs font-medium text-stone-700" for="wa-input">No. WhatsApp</label>
+        <div class="flex gap-2">
+          <input id="wa-input" type="tel" inputmode="numeric" value="${prefillPhone}"
+            class="flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder-stone-400 focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/15"
+            placeholder="08xxxxxxxxxx" />
+          <button id="wa-btn" class="shrink-0 rounded-xl bg-stone-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-stone-800">
+            Cek
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-4 border-t border-stone-200 pt-4">
+        <label class="mb-1 block text-xs font-medium text-stone-700" for="order-input">Atau pakai No. Pesanan</label>
+        <div class="flex gap-2">
+          <input id="order-input" type="text" placeholder="JP-1234567890"
+            class="flex-1 rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder-stone-400 focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-500/15" />
+          <button id="order-btn" class="shrink-0 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-stone-700 hover:border-stone-400">
+            Cek
+          </button>
+        </div>
       </div>
     </div>
   `;
 }
 
-function setupInputForm() {
-  const btn = document.getElementById("order-btn");
-  const input = document.getElementById("order-input");
-  if (!btn) return;
+function setupLookup() {
+  const waBtn = document.getElementById("wa-btn");
+  const waInput = document.getElementById("wa-input");
+  const orderBtn = document.getElementById("order-btn");
+  const orderInput = document.getElementById("order-input");
 
-  btn.addEventListener("click", () => {
-    const val = input.value.trim();
+  waBtn.addEventListener("click", () => {
+    const val = normalizePhone(waInput.value);
+    if (!val) return;
+    saveLastPhone(val);
+    window.history.pushState({}, "", `?wa=${val}`);
+    fetchHistory(val);
+  });
+  waInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") waBtn.click();
+  });
+
+  orderBtn.addEventListener("click", () => {
+    const val = orderInput.value.trim();
     if (!val) return;
     window.history.pushState({}, "", `?order=${val}`);
     fetchStatus(val);
   });
-
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") btn.click();
+  orderInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") orderBtn.click();
   });
 }
 
 async function fetchStatus(orderId) {
-  const content = document.getElementById("tracking-content");
-
+  document.getElementById("content").innerHTML = loadingBlock("Memuat pesanan...");
   try {
-    const res = await fetch(
-      `${APPS_SCRIPT_URL}?action=status&order_id=${encodeURIComponent(orderId)}`
-    );
+    const res = await fetch(`${APPS_SCRIPT_URL}?action=status&order_id=${encodeURIComponent(orderId)}`);
     const data = await res.json();
-
     if (!data.success) {
-      content.innerHTML = renderError("Pesanan tidak ditemukan. Cek lagi nomor pesanannya ya.");
+      document.getElementById("content").innerHTML = errorBlock("Pesanan tidak ditemukan.");
       return;
     }
-
-    content.innerHTML = renderTracking(data.booking);
-  } catch (err) {
-    content.innerHTML = renderError("Gagal memuat status. Coba lagi nanti.");
+    saveLastPhone(data.booking.wa);
+    document.getElementById("content").innerHTML = trackingDetail(data.booking);
+  } catch {
+    document.getElementById("content").innerHTML = errorBlock("Gagal memuat status.");
   }
 }
 
-function renderError(msg) {
+async function fetchHistory(wa) {
+  document.getElementById("content").innerHTML = loadingBlock("Memuat riwayat...");
+  try {
+    const res = await fetch(`${APPS_SCRIPT_URL}?action=history&wa=${encodeURIComponent(wa)}`);
+    const data = await res.json();
+    if (!data.success || !data.bookings.length) {
+      document.getElementById("content").innerHTML = `
+        <div class="rounded-2xl border border-stone-200 bg-white p-6 text-center">
+          <p class="text-sm text-stone-600">Belum ada pesanan dari nomor ini.</p>
+          <a href="/" class="mt-3 inline-block text-sm font-semibold text-emerald-700 underline">Pesan sekarang</a>
+        </div>
+      `;
+      return;
+    }
+    document.getElementById("content").innerHTML = historyList(data.bookings, wa);
+    document.querySelectorAll("[data-view-order]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ref = btn.dataset.viewOrder;
+        window.history.pushState({}, "", `?order=${ref}`);
+        fetchStatus(ref);
+      });
+    });
+  } catch {
+    document.getElementById("content").innerHTML = errorBlock("Gagal memuat riwayat.");
+  }
+}
+
+function historyList(bookings, wa) {
   return `
-    <div class="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-      <p class="text-sm text-red-700">${msg}</p>
-      <button onclick="window.location.href='/tracking.html'" class="mt-3 text-sm font-semibold text-red-700 underline">Coba lagi</button>
+    <div class="space-y-3">
+      <div class="flex items-center justify-between px-1">
+        <div>
+          <div class="text-xs text-stone-500">Riwayat pesanan</div>
+          <div class="text-sm font-semibold text-stone-900">${wa}</div>
+        </div>
+        <button id="back-lookup" class="text-xs text-stone-500 hover:text-stone-900 underline">Ganti nomor</button>
+      </div>
+      ${bookings.map((b) => historyCard(b)).join("")}
     </div>
   `;
 }
 
-function renderTracking(booking) {
+function historyCard(b) {
+  const status = STATUS_MAP[b.status] || STATUS_MAP.pending;
+  return `
+    <button data-view-order="${b.orderRef}"
+      class="block w-full text-left rounded-2xl border border-stone-200 bg-white p-4 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-xs text-stone-500">${b.orderRef}</div>
+          <div class="mt-0.5 truncate text-sm font-semibold text-stone-900">${b.pickup}</div>
+          <div class="truncate text-xs text-stone-500">→ ${b.dropoff}</div>
+          <div class="mt-1 text-xs text-stone-500">${b.schedule}</div>
+        </div>
+        <div class="shrink-0 text-right">
+          <span class="rounded-full bg-${status.color}-100 px-2.5 py-1 text-[11px] font-semibold text-${status.color}-800">${status.label}</span>
+          <div class="mt-2 text-sm font-bold text-stone-900">${rupiah(b.total)}</div>
+        </div>
+      </div>
+    </button>
+  `;
+}
+
+function trackingDetail(booking) {
   const status = STATUS_MAP[booking.status] || STATUS_MAP.pending;
   const isCancelled = booking.status === "cancelled";
-
-  const rupiah = (n) =>
-    new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(n);
-
   const waLink = `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(
     `Halo Pak, saya ${booking.name} (pesanan ${booking.orderRef}). `
   )}`;
 
   return `
     <div class="space-y-4">
+      <div class="flex items-center gap-2 px-1">
+        <button id="back-history" class="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-900">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+          Riwayat pesanan
+        </button>
+      </div>
+
       <div class="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
         <div class="flex items-center justify-between">
           <div>
             <div class="text-xs text-stone-500">No. Pesanan</div>
             <div class="text-sm font-semibold text-stone-900">${booking.orderRef}</div>
           </div>
-          <span class="rounded-full bg-${status.color}-100 px-3 py-1 text-xs font-semibold text-${status.color}-800">
-            ${status.label}
-          </span>
+          <span class="rounded-full bg-${status.color}-100 px-3 py-1 text-xs font-semibold text-${status.color}-800">${status.label}</span>
         </div>
 
         <div class="mt-4 space-y-2 rounded-xl bg-stone-50 px-3 py-3 text-sm">
@@ -155,12 +227,12 @@ function renderTracking(booking) {
           <div class="flex justify-between"><span class="text-stone-500">Jemput</span><span class="font-medium text-right max-w-[60%] truncate">${booking.pickup}</span></div>
           <div class="flex justify-between"><span class="text-stone-500">Tujuan</span><span class="font-medium text-right max-w-[60%] truncate">${booking.dropoff}</span></div>
           <div class="flex justify-between border-t border-stone-200 pt-2"><span class="text-stone-500">Total</span><span class="font-bold">${rupiah(booking.total)}</span></div>
-          <div class="flex justify-between"><span class="text-stone-500">DP (sudah bayar)</span><span class="font-medium text-emerald-700">${rupiah(booking.dp)}</span></div>
+          <div class="flex justify-between"><span class="text-stone-500">DP</span><span class="font-medium text-emerald-700">${rupiah(booking.dp)}</span></div>
           <div class="flex justify-between"><span class="text-stone-500">Sisa (cash)</span><span class="font-medium">${rupiah(booking.sisa)}</span></div>
         </div>
       </div>
 
-      ${isCancelled ? renderCancelled() : renderSteps(status.step)}
+      ${isCancelled ? cancelledBlock() : stepsBlock(status.step)}
 
       <a href="${waLink}" target="_blank" rel="noopener"
         class="flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] px-4 py-3 text-sm font-semibold text-white shadow-md shadow-emerald-600/10 hover:bg-[#20BD5A]">
@@ -174,7 +246,7 @@ function renderTracking(booking) {
   `;
 }
 
-function renderCancelled() {
+function cancelledBlock() {
   return `
     <div class="rounded-2xl border border-red-200 bg-red-50 p-4">
       <div class="flex items-start gap-2">
@@ -188,7 +260,7 @@ function renderCancelled() {
   `;
 }
 
-function renderSteps(activeStep) {
+function stepsBlock(activeStep) {
   return `
     <div class="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
       <div class="text-xs font-semibold uppercase tracking-wider text-stone-500">Progress</div>
@@ -197,14 +269,10 @@ function renderSteps(activeStep) {
           const done = i <= activeStep;
           const current = i === activeStep;
           return `
-            <div class="flex items-start gap-3 ${i > 0 ? "mt-0" : ""}">
+            <div class="flex items-start gap-3">
               <div class="flex flex-col items-center">
                 <span class="grid h-8 w-8 place-items-center rounded-full ${
-                  done
-                    ? current
-                      ? "bg-emerald-600 text-white ring-4 ring-emerald-100"
-                      : "bg-emerald-100 text-emerald-700"
-                    : "bg-stone-100 text-stone-400"
+                  done ? (current ? "bg-emerald-600 text-white ring-4 ring-emerald-100" : "bg-emerald-100 text-emerald-700") : "bg-stone-100 text-stone-400"
                 }">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4">${step.icon}</svg>
                 </span>
@@ -221,5 +289,55 @@ function renderSteps(activeStep) {
   `;
 }
 
-const orderId = getOrderId();
-renderPage(orderId);
+function loadingBlock(msg) {
+  return `<div class="rounded-2xl border border-stone-200 bg-white p-6 text-center"><p class="text-sm text-stone-500">${msg}</p></div>`;
+}
+
+function errorBlock(msg) {
+  return `
+    <div class="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+      <p class="text-sm text-red-700">${msg}</p>
+      <a href="/tracking.html" class="mt-3 inline-block text-sm font-semibold text-red-700 underline">Coba lagi</a>
+    </div>
+  `;
+}
+
+function delegateNav() {
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#back-lookup")) {
+      window.history.pushState({}, "", "/tracking.html");
+      const phone = getLastPhone();
+      document.getElementById("content").innerHTML = lookupForm(phone);
+      setupLookup();
+    }
+    if (e.target.closest("#back-history")) {
+      const phone = getLastPhone();
+      if (phone) {
+        window.history.pushState({}, "", `?wa=${phone}`);
+        fetchHistory(phone);
+      } else {
+        window.history.pushState({}, "", "/tracking.html");
+        document.getElementById("content").innerHTML = lookupForm("");
+        setupLookup();
+      }
+    }
+  });
+}
+
+const { order, wa } = getParams();
+const lastPhone = getLastPhone();
+
+document.querySelector("#app").innerHTML = shell(loadingBlock("Memuat..."));
+delegateNav();
+
+if (order) {
+  fetchStatus(order);
+} else if (wa) {
+  saveLastPhone(wa);
+  fetchHistory(normalizePhone(wa));
+} else if (lastPhone) {
+  fetchHistory(lastPhone);
+} else {
+  document.getElementById("content").innerHTML = lookupForm("");
+  setupLookup();
+}

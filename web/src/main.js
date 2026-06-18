@@ -3,6 +3,7 @@ import { geocode } from "./lib/geocode.js";
 import { calculatePrice, PRICING } from "./lib/pricing.js";
 import { submitBooking } from "./lib/booking.js";
 import { openMapPicker } from "./lib/map-picker.js";
+import { saveLastPhone } from "./lib/phone.js";
 
 const rupiah = (n) =>
   new Intl.NumberFormat("id-ID", {
@@ -73,9 +74,14 @@ document.querySelector("#app").innerHTML = `
           <a href="#tarif" class="hover:text-stone-900">Tarif</a>
           <a href="#faq" class="hover:text-stone-900">FAQ</a>
         </div>
-        <a href="#booking" class="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 sm:text-sm">
-          Pesan
-        </a>
+        <div class="flex items-center gap-2">
+          <a href="/tracking.html" class="rounded-full border border-stone-300 bg-white px-4 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-400 sm:text-sm">
+            Sudah pesan?
+          </a>
+          <a href="#booking" class="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 sm:text-sm">
+            Pesan
+          </a>
+        </div>
       </div>
     </nav>
 
@@ -642,6 +648,8 @@ $("submit-btn").addEventListener("click", async () => {
     dp: currentEstimate.price.dp,
     sisa: currentEstimate.price.sisa,
   };
+
+  saveLastPhone(payload.wa);
 
   try {
     await submitBooking(payload);
